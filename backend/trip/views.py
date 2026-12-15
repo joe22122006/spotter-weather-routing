@@ -1,0 +1,58 @@
+import logging
+import time
+
+from django.conf import settings
+from django.http import FileResponse, HttpResponse
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
+
+from . import service
+from .providers import geocode
+from .providers.http import ProviderError
+from .serializers import PlanRequestSerializer
+
+log = logging.getLogger(__name__)
+PAST_GRACE_S = 3600
+FUTURE_LIMIT_S = 15 * 24 * 3600
+
+
+@api_view(["POST"])
+def plan(request):
+    ser = PlanRequestSerializer(data=request.data)
+    ser.is_valid(raise_exception=True)
+    v = ser.validated_data
+    dep = v["departure"].timestamp()
+    now = time.time()
+    if dep < now - PAST_GRACE_S:
+        return Response({"departure": ["Departure is in the past."]}, status=400)
+    if dep > now + FUTURE_LIMIT_S:
+        return Response({"departure": ["Forecasts only reach about 15 days ahead."]}, status=400)
+    try:
+        result = service.plan(v["origin"], v["destination"], v["departure"], v["load_lb"],
+                              int(v["interval_mi"]), v["hos"], now=now)
+    except ProviderError as exc:
+        log.warning("plan failed: %s", exc)
+        return Response({"detail": str(exc)}, status=502)
+    return Response(result)
+
+
+@api_view(["GET"])
+def geocode_view(request):
+    q = request.query_params.get("q", "")
+    try:
+        return Response({"results": geocode.search(q)})
+    except ProviderError as exc:
+        return Response({"detail": str(exc)}, status=502)
+
+
+@api_view(["GET"])
+def health(request):
+    return Response({"status": "ok"})
+
+
+def spa_index(request):
+    index = settings.FRONTEND_DIST / "index.html"
+    if index.exists():
+        return FileResponse(open(index, "rb"), content_type="text/html")
+    return HttpResponse("Frontend not built. Run `npm run build` in frontend/, or use the Vite dev server on :5173.",
+                        content_type="text/plain")
