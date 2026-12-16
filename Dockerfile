@@ -17,4 +17,6 @@ COPY --from=web /web/dist frontend/dist
 WORKDIR /app/backend
 RUN python manage.py collectstatic --noinput
 EXPOSE 8000
-CMD gunicorn config.wsgi --bind 0.0.0.0:${PORT:-8000} --workers 2 --threads 4 --timeout 90
+# exec: gunicorn replaces the shell, runs in the foreground and gets Render's stop signal.
+# Render sets $PORT (10000); 8000 is only the local default.
+CMD ["sh", "-c", "exec gunicorn config.wsgi --bind 0.0.0.0:${PORT:-8000} --workers 2 --threads 4 --timeout 90 --access-logfile - --error-logfile -"]
