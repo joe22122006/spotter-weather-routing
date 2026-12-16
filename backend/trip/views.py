@@ -8,10 +8,13 @@ from rest_framework.response import Response
 
 from . import service
 from .providers import geocode
-from .providers.http import ProviderError
+from .providers.http import ProviderError, RateLimited
 from .serializers import PlanRequestSerializer
 
 log = logging.getLogger(__name__)
+
+RATE_LIMITED = ("The free weather service (Open-Meteo) is at its per-minute limit, which this server shares "
+                "with other apps. Wait a minute and plan again. Nothing was planned with missing weather.")
 PAST_GRACE_S = 3600
 FUTURE_LIMIT_S = 15 * 24 * 3600
 
@@ -30,6 +33,9 @@ def plan(request):
     try:
         result = service.plan(v["origin"], v["destination"], v["departure"], v["load_lb"],
                               int(v["interval_mi"]), v["hos"], now=now)
+    except RateLimited as exc:
+        log.warning("plan rate limited: %s", exc)
+        return Response({"detail": RATE_LIMITED}, status=503, headers={"Retry-After": "60"})
     except ProviderError as exc:
         log.warning("plan failed: %s", exc)
         return Response({"detail": str(exc)}, status=502)

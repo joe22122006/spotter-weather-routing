@@ -64,41 +64,67 @@ def _join(*parts):
 def _photon(query, limit):
     # Bias results toward the continental US (Spotter's market).
     data = get_json(settings.GEOCODE_URL,
-                    {"q": query, "limit": limit, "lang": "en", "lat": 39.8, "lon": -98.6},
+                    {"q": _expand(query), "limit": 10, "lang": "en", "lat": 39.8, "lon": -98.6},
                     timeout=settings.GEOCODE_TIMEOUT)
-    out = []
+    rows = []
     for f in data.get("features", []):
         lon, lat = f["geometry"]["coordinates"][:2]
         p = f.get("properties", {})
-        label = _join(p.get("name") or p.get("street"), p.get("city"), p.get("state"),
-                      (p.get("countrycode") or "").upper())
-        out.append({"label": label, "lat": lat, "lon": lon})
-    return out
+        cc = (p.get("countrycode") or "").upper()
+        name = p.get("name") or p.get("street")
+        rows.append({"label": _join(name, p.get("city"), p.get("state"), cc), "lat": lat, "lon": lon,
+                     "_name": name, "_state": p.get("state"), "_country": p.get("country"), "_cc": cc})
+    return _pick(rows, query, limit)
 
 
-def _matches(row, qualifier):
-    q = qualifier.strip().lower()
-    if not q:
+COUNTRY_ALIASES = {"us": "us", "usa": "us", "u.s.": "us", "u.s.a.": "us", "united states": "us",
+                   "united states of america": "us"}
+
+
+def _split(query):
+    """'Houston, TX' -> ('Houston', ['tx']). Empty qualifiers (still typing) are dropped."""
+    parts = [p.strip() for p in query.split(",")]
+    return parts[0], [p.lower() for p in parts[1:] if p.strip()]
+
+
+def _expand(query):
+    """Spell out US state codes so text search engines understand them: 'Houston, TX' -> 'Houston, Texas'."""
+    city, quals = _split(query)
+    words = [US_STATES.get(q.upper(), q) if len(q) == 2 else q for q in quals]
+    return ", ".join([city] + words) if words else city
+
+
+def _fits(q, state, country, cc):
+    """Does one qualifier ('tx', 'texas', 'us', 'canada') describe this state or country?"""
+    state, country, cc = (state or "").lower(), (country or "").lower(), (cc or "").lower()
+    if len(q) == 2 and q.upper() in US_STATES:
+        if state == US_STATES[q.upper()].lower():
+            return True
+    if COUNTRY_ALIASES.get(q, q) == cc:
         return True
-    state = US_STATES.get(q.upper()) if len(q) == 2 else None
-    admin1 = (row.get("admin1") or "").lower()
-    if state:
-        return admin1 == state.lower() or (row.get("country_code") or "").lower() == q
-    return any(v.lower().startswith(q) for v in (admin1, row.get("country") or "") if v)
+    return any(v and v.startswith(q) for v in (state, country))
+
+
+def _pick(rows, query, limit):
+    """Keep rows whose state/country fit every qualifier; exact city names first."""
+    city, quals = _split(query)
+    rows = [r for r in rows if all(_fits(q, r["_state"], r["_country"], r["_cc"]) for q in quals)]
+    rows.sort(key=lambda r: (r["_name"] or "").lower() != city.lower())
+    return [{"label": r["label"], "lat": r["lat"], "lon": r["lon"]} for r in rows[:limit]]
 
 
 def _open_meteo(query, limit):
-    name, _, qualifier = query.partition(",")
-    name = name.strip()
+    name, _ = _split(query)
     if len(name) < 2:
         return []
     data = get_json(settings.GEOCODE_FALLBACK_URL,
-                    {"name": name, "count": 20 if qualifier.strip() else limit,
-                     "language": "en", "format": "json"},
+                    {"name": name, "count": 20, "language": "en", "format": "json"},
                     timeout=settings.GEOCODE_TIMEOUT)
-    rows = [r for r in data.get("results") or [] if _matches(r, qualifier)]
-    return [{"label": _join(r.get("name"), r.get("admin1"), (r.get("country_code") or "").upper()),
-             "lat": r["latitude"], "lon": r["longitude"]} for r in rows[:limit]]
+    rows = [{"label": _join(r.get("name"), r.get("admin1"), (r.get("country_code") or "").upper()),
+             "lat": r["latitude"], "lon": r["longitude"], "_name": r.get("name"),
+             "_state": r.get("admin1"), "_country": r.get("country"), "_cc": r.get("country_code")}
+            for r in data.get("results") or []]
+    return _pick(rows, query, limit)
 
 
 _nominatim_lock = threading.Lock()
@@ -112,15 +138,20 @@ def _nominatim(query, limit):
             time.sleep(wait)
         try:
             data = get_json(settings.NOMINATIM_URL,
-                            {"q": query, "format": "jsonv2", "limit": limit, "accept-language": "en"},
+                            {"q": _expand(query), "format": "jsonv2", "limit": 5, "addressdetails": 1,
+                             "accept-language": "en"},
                             timeout=settings.GEOCODE_TIMEOUT)
         finally:
             _nominatim_last[0] = time.monotonic()
-    out = []
+    rows = []
     for r in data if isinstance(data, list) else []:
-        label = _join(*[p.strip() for p in (r.get("display_name") or "").split(",")[:3]])
-        out.append({"label": label or query, "lat": float(r["lat"]), "lon": float(r["lon"])})
-    return out
+        a = r.get("address") or {}
+        name = a.get("city") or a.get("town") or a.get("village") or a.get("hamlet") or r.get("name")
+        cc = (a.get("country_code") or "").upper()
+        rows.append({"label": _join(name, a.get("state"), cc) or query, "lat": float(r["lat"]),
+                     "lon": float(r["lon"]), "_name": name, "_state": a.get("state"),
+                     "_country": a.get("country"), "_cc": cc})
+    return _pick(rows, query, limit)
 
 
 SUGGEST = (("photon", _photon), ("open-meteo", _open_meteo))

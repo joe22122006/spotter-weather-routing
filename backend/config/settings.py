@@ -76,8 +76,8 @@ GEOCODE_URL = os.getenv("GEOCODE_URL", "https://photon.komoot.io/api/")
 GEOCODE_FALLBACK_URL = os.getenv("GEOCODE_FALLBACK_URL", "https://geocoding-api.open-meteo.com/v1/search")
 NOMINATIM_URL = os.getenv("NOMINATIM_URL", "https://nominatim.openstreetmap.org/search")
 GEOCODE_TIMEOUT = float(os.getenv("GEOCODE_TIMEOUT", "6"))
-# Seconds between Nominatim calls in one process; with 2 gunicorn workers, 2 s keeps us under 1 request/s.
-NOMINATIM_MIN_INTERVAL = float(os.getenv("NOMINATIM_MIN_INTERVAL", "2"))
+# Seconds between Nominatim calls (one gunicorn worker), keeping under its 1 request/s policy.
+NOMINATIM_MIN_INTERVAL = float(os.getenv("NOMINATIM_MIN_INTERVAL", "1.1"))
 HTTP_USER_AGENT = os.getenv("HTTP_USER_AGENT", "weather-aware-truck-routing/1.0")
 HTTP_TIMEOUT = float(os.getenv("HTTP_TIMEOUT", "20"))
 

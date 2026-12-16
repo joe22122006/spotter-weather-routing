@@ -26,8 +26,19 @@ def plan(origin, destination, departure, load_lb, interval_mi, use_hos=True, now
 
     longest_h = max(tl.elapsed_at(r.distance_mi) for r, tl in zip(routes, timelines)) / 3600
     start, end = weather.window(dep, max(HEAT_HOURS, longest_h + 2), now)
-    cp_key = weather.key_fn_for([(cp["lat"], cp["lon"]) for cps in checkpoints for cp in cps])
+    grid_key = weather.key_fn_for([(cp["lat"], cp["lon"]) for cps in checkpoints for cp in cps])
     heat_key = lambda lat, lon: (round(lat, 3), round(lon, 3))  # heat points already sit on a grid
+    heat_keys = {heat_key(lat, lon) for lat, lon in heat_pts}
+
+    def cp_key(lat, lon):
+        # Reuse a heatmap point's forecast when it sits inside this checkpoint's grid cell,
+        # so the same weather isn't fetched twice for nearly the same spot.
+        k = grid_key(lat, lon)
+        h = heat_key(round(round(k[0] / cell) * cell, 4), round(round(k[1] / cell) * cell, 4))
+        if h in heat_keys and max(abs(h[0] - k[0]), abs(h[1] - k[1])) <= grid_key.deg / 2 + 1e-9:
+            return h
+        return k
+
     keys = [cp_key(cp["lat"], cp["lon"]) for cps in checkpoints for cp in cps]
     keys += [heat_key(lat, lon) for lat, lon in heat_pts]
     series = weather.fetch(keys, start, end)

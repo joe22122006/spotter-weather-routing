@@ -30,7 +30,9 @@ def key_fn_for(points, budget=CHECKPOINT_BUDGET):
     for deg in (0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5):
         if len({grid_key(lat, lon, deg) for lat, lon in points}) <= budget:
             break
-    return lambda lat, lon: grid_key(lat, lon, deg)
+    fn = lambda lat, lon: grid_key(lat, lon, deg)  # noqa: E731
+    fn.deg = deg
+    return fn
 
 
 def _iso_hour(epoch):
@@ -82,7 +84,7 @@ def _parse_one(item):
 
 
 def _fetch_batch(keys, start_epoch, end_epoch):
-    data = get_json(settings.WEATHER_URL, {
+    data = get_json(settings.WEATHER_URL, retries=2, params={
         "latitude": ",".join(f"{k[0]:.3f}" for k in keys),
         "longitude": ",".join(f"{k[1]:.3f}" for k in keys),
         "hourly": HOURLY,
@@ -108,21 +110,35 @@ def window(departure_epoch, hours_needed, now_epoch):
     return start, min(end, limit)
 
 
+def _covers(series, start_epoch, end_epoch):
+    return series.t0 <= start_epoch and series.t0 + (len(series.wind) - 1) * 3600 >= end_epoch
+
+
 def fetch(keys, start_epoch, end_epoch):
-    """{grid_key: Series} for every key. Cached per key and window."""
+    """{grid_key: Series} for every unique key.
+
+    Each grid point is cached on its own and reused by any later plan whose window
+    it covers (another load, interval or route through the same area). Only missing
+    points are fetched, in batches, two at a time, each cached as soon as it lands,
+    so a rate-limited plan keeps what it already got.
+    """
     keys = list(dict.fromkeys(keys))
     out, missing = {}, []
     for k in keys:
-        hit = cache.get(f"wx:{k[0]}:{k[1]}:{start_epoch}:{end_epoch}")
-        if hit is not None:
+        hit = cache.get(f"wx:{k[0]}:{k[1]}")
+        if hit is not None and _covers(hit, start_epoch, end_epoch):
             out[k] = hit
         else:
             missing.append(k)
     if missing and end_epoch >= start_epoch:
+        def one(batch):
+            result = _fetch_batch(batch, start_epoch, end_epoch)
+            for k, series in result.items():
+                cache.set(f"wx:{k[0]}:{k[1]}", series, CACHE_SECONDS)
+            return result
+
         batches = [missing[i:i + BATCH] for i in range(0, len(missing), BATCH)]
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            for result in pool.map(lambda b: _fetch_batch(b, start_epoch, end_epoch), batches):
-                for k, series in result.items():
-                    cache.set(f"wx:{k[0]}:{k[1]}:{start_epoch}:{end_epoch}", series, CACHE_SECONDS)
-                    out[k] = series
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for result in pool.map(one, batches):
+                out.update(result)
     return out

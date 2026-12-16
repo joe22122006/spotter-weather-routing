@@ -49,7 +49,7 @@ export default function PlaceInput({ label, value, onChange, placeholder }) {
     resolvePlace(q, ctrl.signal)
       .then((place) => {
         setStatus({ state: 'ok', msg: place.label })
-        onChange({ ...place, label: q })
+        onChange(place)
       })
       .catch((err) => {
         if (err.name === 'AbortError') return

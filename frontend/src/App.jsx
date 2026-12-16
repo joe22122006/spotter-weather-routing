@@ -43,6 +43,7 @@ export default function App() {
         </header>
         <PlanForm onSubmit={plan} loading={loading} />
         {error && <p className="error">{error}</p>}
+        {result && <p className="muted">{result.origin.label} → {result.destination.label}</p>}
         {result && <RouteList result={result} selectedId={selectedId} onSelect={setSelectedId} />}
       </aside>
       <main className="map-wrap">

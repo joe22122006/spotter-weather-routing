@@ -61,7 +61,9 @@ def om_cb(request):
 def nom_cb(request):
     p = _lookup(request.params["q"])
     rows = [] if not p else [{"lat": str(p[3]), "lon": str(p[4]),
-                              "display_name": f"{p[0]}, County, {p[1]}, United States"}]
+                              "display_name": f"{p[0]}, County, {p[1]}, United States",
+                              "address": {"city": p[0], "state": p[1], "country": "United States",
+                                          "country_code": "us"}}]
     return 200, {}, json.dumps(rows)
 
 
@@ -184,3 +186,69 @@ def test_plan_with_unknown_place_says_which_field():
     res = APIClient().post("/api/plan/", {"origin": "Qwzxv", "destination": "Boston, MA",
                                           "departure": dep, "load_lb": 1000}, format="json")
     assert res.status_code == 400 and "origin" in res.json()
+
+
+# --- ambiguous city names --------------------------------------------------
+
+def _om_rows(*rows):
+    return {"results": [{"name": n, "admin1": st, "country_code": cc, "country": "",
+                         "latitude": lat, "longitude": lon} for n, st, cc, lat, lon in rows]}
+
+
+@responses.activate
+def test_photon_houston_tx_skips_houston_idaho():
+    responses.get(PHOTON, json={"features": [
+        {"geometry": {"coordinates": [-116.4, 43.1]},
+         "properties": {"name": "Houston", "state": "Idaho", "countrycode": "US"}},
+        {"geometry": {"coordinates": [-95.37, 29.76]},
+         "properties": {"name": "Houston", "state": "Texas", "countrycode": "US"}},
+    ]})
+    p = geocode.resolve("Houston, TX")
+    assert p["label"] == "Houston, Texas, US" and p["lat"] == 29.76
+    assert "Texas" in responses.calls[0].request.params["q"]  # state code spelled out for Photon
+
+
+@responses.activate
+def test_wrong_state_only_falls_through_to_next_provider():
+    responses.get(PHOTON, json={"features": [{"geometry": {"coordinates": [-116.4, 43.1]},
+                                              "properties": {"name": "Houston", "state": "Idaho",
+                                                             "countrycode": "US"}}]})
+    responses.get(OM, json=_om_rows(("Houston", "Texas", "US", 29.76, -95.37)))
+    assert geocode.resolve("Houston, TX")["label"] == "Houston, Texas, US"
+
+
+@pytest.mark.parametrize("query,lat", [
+    ("Portland, OR", 45.52), ("Portland, ME", 43.66),
+    ("Springfield, IL", 39.80), ("Springfield, MO", 37.21),
+    ("Columbus, OH", 39.96), ("Columbus, GA", 32.46),
+    ("Kansas City, MO", 39.10), ("Kansas City, Kansas", 39.11),
+    ("Houston, Texas, USA", 29.76),
+])
+@responses.activate
+def test_state_picks_the_right_city(query, lat):
+    down(PHOTON)
+    responses.get(OM, json=_om_rows(
+        ("Portland", "Oregon", "US", 45.52, -122.68), ("Portland", "Maine", "US", 43.66, -70.26),
+        ("Springfield", "Missouri", "US", 37.21, -93.29), ("Springfield", "Illinois", "US", 39.80, -89.64),
+        ("Columbus", "Ohio", "US", 39.96, -83.00), ("Columbus", "Georgia", "US", 32.46, -84.99),
+        ("Kansas City", "Missouri", "US", 39.10, -94.58), ("Kansas City", "Kansas", "US", 39.11, -94.63),
+        ("Houston", "Idaho", "US", 43.1, -116.4), ("Houston", "Texas", "US", 29.76, -95.37),
+    ))
+    assert geocode.resolve(query)["lat"] == lat
+
+
+@responses.activate
+def test_exact_city_name_beats_partial_match():
+    down(PHOTON)
+    responses.get(OM, json=_om_rows(("Houston Heights", "Texas", "US", 29.8, -95.4),
+                                    ("Houston", "Texas", "US", 29.76, -95.37)))
+    assert geocode.resolve("Houston, TX")["label"] == "Houston, Texas, US"
+
+
+@responses.activate
+def test_no_city_in_that_state_is_not_found_rather_than_wrong():
+    for url in (PHOTON, OM, NOM):
+        responses.get(url, json={"features": [], "results": []} if url != NOM else [])
+    responses.replace(responses.GET, OM, json=_om_rows(("Houston", "Idaho", "US", 43.1, -116.4)))
+    with pytest.raises(geocode.PlaceNotFound):
+        geocode.resolve("Houston, TX")
