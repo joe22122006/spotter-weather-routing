@@ -2,7 +2,7 @@
 
 React + Django app that helps a truck driver pick the safest route. Enter an origin, destination, departure time and load weight; it builds three routes, checks the forecast at every checkpoint **for the hour the truck will be there**, scores the risk with the given rules, and recommends a route. A heatmap with a 0–48 h slider shows the weather moving along the corridor, with a truck marker for each route.
 
-**Live:** _add Render URL_ · **Walkthrough:** _add Loom URL_
+**Live:** https://truck-weather-routing-5xye.onrender.com/ (free plan: the first load after a quiet spell takes about a minute) · **Walkthrough:** _add Loom URL_
 
 ## How it works
 
@@ -62,7 +62,9 @@ External APIs are mocked with `responses`, so tests run offline.
 ```
 Places can be text (geocoded) or `{lat, lon}`. Returns `routes[]` (geometry with per-vertex times, checkpoints with ETA, weather, level and driver, miles by level, average risk, rank), `recommendation {route_id, reason, warnings}`, `heatmap {start, hours, points, scores}` and `timing_ms`.
 
-`GET /api/geocode/?q=` place search (Photon) · `GET /api/health/`
+`GET /api/geocode/?q=` place suggestions · `GET /api/geocode/?q=...&exact=1` one best match (404 if unknown, 503 if every provider is down) · `GET /api/health/`
+
+Geocoding tries Photon first, then Open-Meteo's geocoder, and for a finished place name, Nominatim. A provider that fails is skipped for 60 s, answers are cached for a day, and Nominatim is called at most once every 2 s per worker (2 workers, so under its 1 request/s limit) and never for type-ahead, as its usage policy asks. The form never requires picking a suggestion: typed places are checked when the box loses focus and resolved again by the server on submit.
 
 Errors: 400 for bad input, 502 when a provider fails (message says which).
 
@@ -70,7 +72,7 @@ Errors: 400 for bad input, 502 when a provider fails (message says which).
 
 The `Dockerfile` builds the React app and serves it from Django with WhiteNoise, so it is one service and one URL. On Render: **New → Blueprint**, pick this repo (`render.yaml`), deploy. The free plan sleeps after 15 minutes idle; the first request then takes ~30 s.
 
-Settings via env vars: `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `ROUTING_URL`, `WEATHER_URL`, `GEOCODE_URL`, `TRUCK_MAX_MPH`.
+Settings via env vars: `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `ROUTING_URL`, `WEATHER_URL`, `GEOCODE_URL`, `GEOCODE_FALLBACK_URL`, `NOMINATIM_URL`, `GEOCODE_TIMEOUT` (6 s), `NOMINATIM_MIN_INTERVAL` (2 s), `HTTP_USER_AGENT`, `TRUCK_MAX_MPH`. Nominatim asks apps to identify themselves, so set `HTTP_USER_AGENT` to the app name plus a contact.
 
 ## Project layout
 
@@ -82,7 +84,7 @@ backend/
   trip/geo.py        distance, interpolation, simplification
   trip/planner.py    checkpoints, summaries, ranking, heatmap grid (pure)
   trip/service.py    one plan, end to end
-  trip/providers/    OSRM, Open-Meteo, Photon clients
+  trip/providers/    OSRM, Open-Meteo, geocoding (Photon, Open-Meteo, Nominatim) clients
   tests/
 frontend/src/
   components/        PlanForm, PlaceInput, RouteList, MapView, TimeBar
@@ -91,4 +93,4 @@ frontend/src/
 
 ## Limits
 - OSRM's public server uses a car profile; truck restrictions (height, weight limits, hazmat) are not modelled. The truck speed cap covers timing.
-- Public OSRM, Open-Meteo and Photon are free community services with fair-use limits; for production they would be swapped for paid or self-hosted instances (one env var each).
+- Public OSRM, Open-Meteo, Photon and Nominatim are free community services with fair-use limits; for production they would be swapped for paid or self-hosted instances (one env var each).

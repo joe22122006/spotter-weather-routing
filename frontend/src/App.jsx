@@ -15,7 +15,8 @@ export default function App() {
   const pending = useRef(null)
 
   async function plan(body) {
-    pending.current?.abort()
+    if (pending.current) return // one plan at a time: ignore double clicks
+
     const ctrl = new AbortController()
     pending.current = ctrl
     setLoading(true)
@@ -29,7 +30,7 @@ export default function App() {
     } catch (e) {
       if (e.name !== 'AbortError') setError(e.message)
     } finally {
-      if (pending.current === ctrl) setLoading(false)
+      if (pending.current === ctrl) { pending.current = null; setLoading(false) }
     }
   }
 

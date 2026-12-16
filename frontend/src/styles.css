@@ -50,6 +50,10 @@ button, input { font: inherit; color: inherit; }
 .suggestions li.active, .suggestions li:hover { background: var(--bg); }
 
 .error { color: #b91c1c; font-size: 13px; }
+.place-status { font-size: 12px; color: var(--muted); }
+.place-status.ok { color: #15803d; }
+.place-status.error { color: #b91c1c; }
+.field input[aria-invalid='true'] { border-color: #fca5a5; }
 .results { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
 .recommendation { background: var(--bg); border-radius: 10px; padding: 12px; font-size: 13px; line-height: 1.45; }
 .warning { color: #b45309; margin: 6px 0 0; }

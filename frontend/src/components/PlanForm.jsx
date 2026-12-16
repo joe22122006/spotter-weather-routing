@@ -12,14 +12,17 @@ export default function PlanForm({ onSubmit, loading }) {
   const [interval, setInterval] = useState(25)
   const [hos, setHos] = useState(true)
 
-  const ready = origin && destination && departure && load !== ''
+  const placeOk = (p) => p && p.label && !p.invalid
+  const ready = placeOk(origin) && placeOk(destination) && departure && load !== ''
+  // A place picked or checked already has coordinates; otherwise the server resolves the text.
+  const asPlace = (p) => (p.lat != null ? { label: p.label, lat: p.lat, lon: p.lon } : p.label)
 
   function submit(e) {
     e.preventDefault()
     if (!ready || loading) return
     onSubmit({
-      origin,
-      destination,
+      origin: asPlace(origin),
+      destination: asPlace(destination),
       departure: new Date(departure).toISOString(),
       load_lb: Number(load),
       interval_mi: interval,

@@ -9,12 +9,12 @@ class ProviderError(Exception):
 _session = requests.Session()
 
 
-def get_json(url, params=None):
+def get_json(url, params=None, timeout=None):
     try:
         resp = _session.get(
             url,
             params=params,
-            timeout=settings.HTTP_TIMEOUT,
+            timeout=timeout or settings.HTTP_TIMEOUT,
             headers={"User-Agent": settings.HTTP_USER_AGENT},
         )
     except requests.RequestException as exc:

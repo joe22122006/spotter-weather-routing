@@ -71,6 +71,13 @@ TIME_ZONE = "UTC"
 ROUTING_URL = os.getenv("ROUTING_URL", "https://router.project-osrm.org")
 WEATHER_URL = os.getenv("WEATHER_URL", "https://api.open-meteo.com/v1/forecast")
 GEOCODE_URL = os.getenv("GEOCODE_URL", "https://photon.komoot.io/api/")
+# Backups when Photon can't be reached. Open-Meteo also serves suggestions;
+# Nominatim only resolves a finished place name (its policy forbids type-ahead).
+GEOCODE_FALLBACK_URL = os.getenv("GEOCODE_FALLBACK_URL", "https://geocoding-api.open-meteo.com/v1/search")
+NOMINATIM_URL = os.getenv("NOMINATIM_URL", "https://nominatim.openstreetmap.org/search")
+GEOCODE_TIMEOUT = float(os.getenv("GEOCODE_TIMEOUT", "6"))
+# Seconds between Nominatim calls in one process; with 2 gunicorn workers, 2 s keeps us under 1 request/s.
+NOMINATIM_MIN_INTERVAL = float(os.getenv("NOMINATIM_MIN_INTERVAL", "2"))
 HTTP_USER_AGENT = os.getenv("HTTP_USER_AGENT", "weather-aware-truck-routing/1.0")
 HTTP_TIMEOUT = float(os.getenv("HTTP_TIMEOUT", "20"))
 

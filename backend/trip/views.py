@@ -38,11 +38,19 @@ def plan(request):
 
 @api_view(["GET"])
 def geocode_view(request):
-    q = request.query_params.get("q", "")
+    """?q= gives suggestions; ?q=...&exact=1 resolves one finished place name."""
+    q = request.query_params.get("q", "")[:200]
     try:
+        if request.query_params.get("exact") in ("1", "true"):
+            if not q.strip():
+                return Response({"detail": "Enter a place."}, status=400)
+            return Response({"results": [geocode.resolve(q)]})
         return Response({"results": geocode.search(q)})
+    except geocode.PlaceNotFound as exc:
+        return Response({"detail": str(exc)}, status=404)
     except ProviderError as exc:
-        return Response({"detail": str(exc)}, status=502)
+        log.warning("geocode failed: %s", exc)
+        return Response({"detail": geocode.UNAVAILABLE}, status=503)
 
 
 @api_view(["GET"])
