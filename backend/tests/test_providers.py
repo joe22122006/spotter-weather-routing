@@ -66,12 +66,19 @@ def test_weather_batches_and_caches():
     keys = [weather.grid_key(30 + i * 0.1, -90) for i in range(250)]
     start = 1_800_000_000 // 3600 * 3600
     out = weather.fetch(keys, start, start + 10 * 3600)
-    assert len(out) == 250 and sorted(calls) == [50, 100, 100]
+    assert len(out) == 250 and calls == [250]                  # one request for all points
     s = out[keys[0]]
     assert s.at(start + 3 * 3600 + 1000)["wind_mph"] == 5.0   # rounds to nearest hour
     assert s.at(start + 20 * 3600) is None                    # outside window
     weather.fetch(keys, start, start + 10 * 3600)
-    assert len(calls) == 3                                     # second call served from cache
+    assert len(calls) == 1                                     # second call served from cache
+
+
+def test_batches_split_only_for_url_length():
+    keys = [(30.0 + i * 0.1, -90.0) for i in range(500)]
+    assert len(weather.batches(keys)) == 2                     # ~6000 URL chars each
+    assert len(weather.batches(keys[:50])) == 1
+    assert sum(len(b) for b in weather.batches(keys)) == 500
 
 
 def test_window_is_clipped_to_forecast_range():

@@ -3,7 +3,6 @@
 Points are snapped to a 0.1 degree grid (about 7 miles), close to the
 resolution of the forecast models, so nearby checkpoints share one lookup.
 """
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from django.conf import settings
@@ -12,10 +11,13 @@ from django.core.cache import cache
 from .http import ProviderError, get_json
 
 GRID_DEG = 0.1
-BATCH = 100
-# Open-Meteo's free tier counts every location as one call (600 per minute),
-# so one plan asks for at most about this many locations.
-CHECKPOINT_BUDGET = 250
+# One HTTP request per plan. Open-Meteo takes up to 1000 locations per request;
+# a new request starts only if the URL would get too long for its servers.
+MAX_LOCATIONS = 1000
+MAX_URL_CHARS = 6000
+# Open-Meteo weighs a request by its number of locations, and Render's free servers
+# share one outbound address and one 600-per-minute limit, so one plan stays small.
+CHECKPOINT_BUDGET = 60
 HOURLY = "wind_speed_10m,wind_gusts_10m,rain,showers,snowfall,temperature_2m"
 CACHE_SECONDS = 30 * 60
 MAX_FORECAST_HOURS = 16 * 24 - 2
@@ -118,9 +120,9 @@ def fetch(keys, start_epoch, end_epoch):
     """{grid_key: Series} for every unique key.
 
     Each grid point is cached on its own and reused by any later plan whose window
-    it covers (another load, interval or route through the same area). Only missing
-    points are fetched, in batches, two at a time, each cached as soon as it lands,
-    so a rate-limited plan keeps what it already got.
+    it covers (another load, interval or route through the same area). All missing
+    points go to Open-Meteo in one request (split only for URL length), one after
+    another, each cached as soon as it lands.
     """
     keys = list(dict.fromkeys(keys))
     out, missing = {}, []
@@ -137,8 +139,21 @@ def fetch(keys, start_epoch, end_epoch):
                 cache.set(f"wx:{k[0]}:{k[1]}", series, CACHE_SECONDS)
             return result
 
-        batches = [missing[i:i + BATCH] for i in range(0, len(missing), BATCH)]
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            for result in pool.map(one, batches):
-                out.update(result)
+        for batch in batches(missing):
+            out.update(one(batch))
+    return out
+
+
+def batches(keys, max_locations=MAX_LOCATIONS, max_chars=MAX_URL_CHARS):
+    """Split keys into as few requests as Open-Meteo's location and URL limits allow."""
+    out, cur, chars = [], [], 0
+    for k in keys:
+        n = len(f"{k[0]:.3f},{k[1]:.3f},")
+        if cur and (len(cur) >= max_locations or chars + n > max_chars):
+            out.append(cur)
+            cur, chars = [], 0
+        cur.append(k)
+        chars += n
+    if cur:
+        out.append(cur)
     return out

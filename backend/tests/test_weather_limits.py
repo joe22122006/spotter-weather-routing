@@ -35,7 +35,8 @@ def test_one_plan_never_asks_for_the_same_location_twice():
     data = APIClient().post("/api/plan/", body(), format="json").json()
     locs = wx_locations()
     assert len(locs) == len(set(locs))
-    assert len(locs) <= 550                                   # stays under Open-Meteo's 600 per minute
+    assert len(locs) <= 150                                   # a small share of Open-Meteo's 600 per minute
+    assert sum(c.request.url.startswith(WX) for c in responses.calls) == 1   # one weather request per plan
     assert len({r["id"] for r in data["routes"]}) == 3        # all three routes still there
 
 

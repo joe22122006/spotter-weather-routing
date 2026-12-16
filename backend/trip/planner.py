@@ -191,12 +191,28 @@ def stops_list(route, tl, departure_epoch):
     return out
 
 
-def corridor_points(routes, max_points=300):
-    """Grid points within ~40 mi of any route, for the heatmap."""
+def corridor_points(routes, max_points=90):
+    """Grid points within ~40 mi of any route, for the heatmap.
+
+    The grid widens until the points fit in max_points, so the heatmap stays even
+    along the whole corridor while one plan asks Open-Meteo for few locations.
+    """
     lats = [c[0] for r in routes for c in r.coords]
     lons = [c[1] for r in routes for c in r.coords]
     span = max(max(lats) - min(lats), max(lons) - min(lons), 0.5)
     step = min(0.5, max(0.1, span / 40))
+    while True:
+        pts = _corridor_cells(routes, step)
+        if len(pts) <= max_points or step >= 2.0:
+            break
+        step = round(step * 1.25, 4)
+    if len(pts) > max_points:
+        stride = len(pts) / max_points
+        pts = [pts[int(k * stride)] for k in range(max_points)]
+    return pts, step
+
+
+def _corridor_cells(routes, step):
     radius = max(step * 1.6, 0.35)
     cells = set()
     for r in routes:
@@ -211,11 +227,7 @@ def corridor_points(routes, max_points=300):
                     if (di * step) ** 2 + (dj * step) ** 2 <= radius ** 2:
                         cells.add((ci + di, cj + dj))
             m += sample_step
-    pts = sorted((round(i * step, 4), round(j * step, 4)) for i, j in cells)
-    if len(pts) > max_points:
-        stride = len(pts) / max_points
-        pts = [pts[int(k * stride)] for k in range(max_points)]
-    return pts, step
+    return sorted((round(i * step, 4), round(j * step, 4)) for i, j in cells)
 
 
 def heat_scores(points, series_by_key, key_fn, start_epoch, hours, load_lb):
