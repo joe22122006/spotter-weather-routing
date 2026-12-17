@@ -36,6 +36,8 @@ class PlanRequestSerializer(serializers.Serializer):
     load_lb = serializers.IntegerField(min_value=0, max_value=200_000)
     interval_mi = serializers.ChoiceField(choices=[10, 25, 50], default=25)
     hos = serializers.BooleanField(default=True)
+    # Forecasts the browser fetched from Open-Meteo after this server hit its limit.
+    weather = serializers.ListField(child=serializers.DictField(), required=False, max_length=2000)
 
     def validate(self, attrs):
         o, d = attrs["origin"], attrs["destination"]

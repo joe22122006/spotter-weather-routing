@@ -12,7 +12,7 @@ def iso(epoch):
     return datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def plan(origin, destination, departure, load_lb, interval_mi, use_hos=True, now=None):
+def plan(origin, destination, departure, load_lb, interval_mi, use_hos=True, now=None, browser_weather=None):
     t_start = time.perf_counter()
     now = now if now is not None else time.time()
     dep = departure.timestamp()
@@ -41,7 +41,8 @@ def plan(origin, destination, departure, load_lb, interval_mi, use_hos=True, now
 
     keys = [cp_key(cp["lat"], cp["lon"]) for cps in checkpoints for cp in cps]
     keys += [heat_key(lat, lon) for lat, lon in heat_pts]
-    series = weather.fetch(keys, start, end)
+    provided = weather.parse_provided(browser_weather, set(keys)) if browser_weather else None
+    series = weather.fetch(keys, start, end, provided)
     t_weather = time.perf_counter()
 
     out_routes = []

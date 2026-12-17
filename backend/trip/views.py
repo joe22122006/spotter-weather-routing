@@ -7,13 +7,13 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from . import service
-from .providers import geocode
+from .providers import geocode, weather
 from .providers.http import ProviderError, RateLimited
 from .serializers import PlanRequestSerializer
 
 log = logging.getLogger(__name__)
 
-RATE_LIMITED = ("The free weather service (Open-Meteo) is at its per-minute limit, which this server shares "
+RATE_LIMITED = ("The free weather service (Open-Meteo) is at its limit for this server, which it shares "
                 "with other apps. Wait a minute and plan again. Nothing was planned with missing weather.")
 PAST_GRACE_S = 3600
 FUTURE_LIMIT_S = 15 * 24 * 3600
@@ -32,7 +32,12 @@ def plan(request):
         return Response({"departure": ["Forecasts only reach about 15 days ahead."]}, status=400)
     try:
         result = service.plan(v["origin"], v["destination"], v["departure"], v["load_lb"],
-                              int(v["interval_mi"]), v["hos"], now=now)
+                              int(v["interval_mi"]), v["hos"], now=now, browser_weather=v.get("weather"))
+    except weather.BrowserWeatherNeeded as exc:
+        # The browser fetches these from Open-Meteo itself (its own limit) and sends them back.
+        log.warning("plan rate limited, asking the browser for weather: %s", exc)
+        body = {"detail": RATE_LIMITED, "weather_requests": [] if v.get("weather") else exc.requests}
+        return Response(body, status=503, headers={"Retry-After": "60"})
     except RateLimited as exc:
         log.warning("plan rate limited: %s", exc)
         return Response({"detail": RATE_LIMITED}, status=503, headers={"Retry-After": "60"})

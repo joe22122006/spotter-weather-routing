@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from django.conf import settings
 from django.core.cache import cache
 
-from .http import ProviderError, get_json
+from .http import ProviderError, RateLimited, get_json
 
 GRID_DEG = 0.1
 # One HTTP request per plan. Open-Meteo takes up to 1000 locations per request;
@@ -85,8 +85,16 @@ def _parse_one(item):
     )
 
 
-def _fetch_batch(keys, start_epoch, end_epoch):
-    data = get_json(settings.WEATHER_URL, retries=2, params={
+class BrowserWeatherNeeded(RateLimited):
+    """Open-Meteo refused this server; the browser can fetch these requests itself."""
+
+    def __init__(self, requests):
+        super().__init__("Open-Meteo rate limit reached for this server")
+        self.requests = requests
+
+
+def _params(keys, start_epoch, end_epoch):
+    return {
         "latitude": ",".join(f"{k[0]:.3f}" for k in keys),
         "longitude": ",".join(f"{k[1]:.3f}" for k in keys),
         "hourly": HOURLY,
@@ -97,7 +105,11 @@ def _fetch_batch(keys, start_epoch, end_epoch):
         "timeformat": "unixtime",
         "start_hour": _iso_hour(start_epoch),
         "end_hour": _iso_hour(end_epoch),
-    })
+    }
+
+
+def _fetch_batch(keys, start_epoch, end_epoch):
+    data = get_json(settings.WEATHER_URL, retries=2, params=_params(keys, start_epoch, end_epoch))
     items = data if isinstance(data, list) else [data]
     if len(items) != len(keys):
         raise ProviderError("Weather service returned a different number of locations")
@@ -116,7 +128,30 @@ def _covers(series, start_epoch, end_epoch):
     return series.t0 <= start_epoch and series.t0 + (len(series.wind) - 1) * 3600 >= end_epoch
 
 
-def fetch(keys, start_epoch, end_epoch):
+def parse_provided(entries, wanted):
+    """{grid_key: Series} from forecasts the browser fetched, kept only for keys this plan needs.
+
+    They serve this one plan and never go into the shared cache, since they come from the client.
+    """
+    out = {}
+    if not isinstance(entries, list) or len(entries) > 2000:
+        raise ProviderError("Weather sent by the browser was not usable")
+    for e in entries:
+        try:
+            k = (round(float(e["key"][0]), 3), round(float(e["key"][1]), 3))
+            if k in wanted and k not in out:
+                h = e["data"]["hourly"]
+                if not isinstance(h, dict) or len(h.get("time", [])) > 400:
+                    raise ValueError
+                s = _parse_one(e["data"])
+                s.t0 = int(s.t0)
+                out[k] = s
+        except (KeyError, TypeError, ValueError, IndexError) as exc:
+            raise ProviderError("Weather sent by the browser was not usable") from exc
+    return out
+
+
+def fetch(keys, start_epoch, end_epoch, provided=None):
     """{grid_key: Series} for every unique key.
 
     Each grid point is cached on its own and reused by any later plan whose window
@@ -127,6 +162,9 @@ def fetch(keys, start_epoch, end_epoch):
     keys = list(dict.fromkeys(keys))
     out, missing = {}, []
     for k in keys:
+        if provided and k in provided:
+            out[k] = provided[k]
+            continue
         hit = cache.get(f"wx:{k[0]}:{k[1]}")
         if hit is not None and _covers(hit, start_epoch, end_epoch):
             out[k] = hit
@@ -139,8 +177,15 @@ def fetch(keys, start_epoch, end_epoch):
                 cache.set(f"wx:{k[0]}:{k[1]}", series, CACHE_SECONDS)
             return result
 
-        for batch in batches(missing):
-            out.update(one(batch))
+        todo = batches(missing)
+        for i, batch in enumerate(todo):
+            try:
+                out.update(one(batch))
+            except RateLimited as exc:
+                raise BrowserWeatherNeeded([
+                    {"url": settings.WEATHER_URL, "keys": [list(k) for k in b],
+                     "params": _params(b, start_epoch, end_epoch)} for b in todo[i:]
+                ]) from exc
     return out
 
 

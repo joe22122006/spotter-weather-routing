@@ -6,6 +6,7 @@ async function request(path, options) {
   if (!res.ok) {
     const err = new Error(errorText(data) || `Request failed (${res.status})`)
     err.status = res.status
+    err.data = data
     throw err
   }
   return data
@@ -18,13 +19,45 @@ function errorText(data) {
     .join(' ')
 }
 
-export function planTrip(body, signal) {
-  return request('/api/plan/', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  })
+const postPlan = (body, signal) => request('/api/plan/', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+  signal,
+})
+
+/**
+ * Plan a trip. When the free weather service refuses the server (its limit is shared
+ * with other apps), the browser asks Open-Meteo itself, under its own limit, and plans again.
+ */
+export async function planTrip(body, signal) {
+  try {
+    return await postPlan(body, signal)
+  } catch (err) {
+    const reqs = err.data?.weather_requests
+    if (err.status !== 503 || !reqs?.length) throw err
+    let weather
+    try {
+      weather = await fetchWeather(reqs, signal)
+    } catch (e) {
+      if (e.name === 'AbortError') throw e
+      throw err
+    }
+    return postPlan({ ...body, weather }, signal)
+  }
+}
+
+async function fetchWeather(reqs, signal) {
+  const out = []
+  for (const r of reqs) {
+    const res = await fetch(`${r.url}?${new URLSearchParams(r.params)}`, { signal })
+    if (!res.ok) throw new Error(`Weather request failed (${res.status})`)
+    const data = await res.json()
+    const items = Array.isArray(data) ? data : [data]
+    if (items.length !== r.keys.length) throw new Error('Weather answer did not match')
+    r.keys.forEach((key, i) => out.push({ key, data: { hourly: items[i].hourly } }))
+  }
+  return out
 }
 
 // Suggestions are cached per query, and paused for a while if search is down,
