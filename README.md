@@ -2,7 +2,7 @@
 
 React + Django app that helps a truck driver pick the safest route. Enter an origin, destination, departure time and load weight; it builds three routes, checks the forecast at every checkpoint **for the hour the truck will be there**, scores the risk with the given rules, and recommends a route. A heatmap with a 0–48 h slider shows the weather moving along the corridor, with a truck marker for each route.
 
-**Live:** https://truck-weather-routing-5xye.onrender.com/ (free plan: the first load after a quiet spell takes about a minute) · **Walkthrough:** _add Loom URL_
+**Live:** https://truck-weather-routing-5xye.onrender.com/ (free plan: the first load after a quiet spell takes about a minute) · **Walkthrough:** https://www.loom.com/share/e7e06ea3627f4355952a54f2eb3b19c7
 
 ## How it works
 
